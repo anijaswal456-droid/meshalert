@@ -1,0 +1,166 @@
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'mesh_service.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MeshAlertApp());
+}
+
+class MeshAlertApp extends StatelessWidget {
+  const MeshAlertApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'MeshAlert',
+        theme: ThemeData(colorSchemeSeed: Colors.red, useMaterial3: true),
+        home: const HomePage(),
+      );
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final mesh = MeshService();
+  final textCtrl = TextEditingController();
+  String type = 'medical';
+  bool shareLocation = false;
+  static const types = [
+    'medical', 'fire', 'flood', 'accident', 'violence', 'lost person', 'other'
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    mesh.addListener(() {
+      if (mounted) setState(() {});
+    });
+    mesh.init();
+  }
+
+  @override
+  void dispose() {
+    mesh.stop();
+    textCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<Position?> _pos() async {
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied) {
+      p = await Geolocator.requestPermission();
+    }
+    if (p == LocationPermission.denied ||
+        p == LocationPermission.deniedForever) return null;
+    try {
+      return await Geolocator.getCurrentPosition(
+          timeLimit: const Duration(seconds: 8));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _sos() async {
+    Position? pos;
+    if (shareLocation) pos = await _pos();
+    mesh.sendSos(type, textCtrl.text.trim(),
+        lat: pos?.latitude, lng: pos?.longitude);
+    textCtrl.clear();
+  }
+
+  Future<void> _call() async {
+    await launchUrl(Uri.parse('tel:112'));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('MeshAlert')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            color: Colors.amber.shade100,
+            child: const Text(
+              'For life-threatening emergencies, call 112 or your local '
+              'emergency number. MeshAlert is a backup; delivery is not guaranteed.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _call,
+            icon: const Icon(Icons.call),
+            label: const Text('Call emergency services (112)'),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: mesh.running ? mesh.stop : mesh.start,
+            child: Text(mesh.running ? 'Stop Mesh' : 'Start Mesh'),
+          ),
+          Text('ID: ${mesh.myName}  |  Nearby: ${mesh.connected.length}'),
+          Text(mesh.logText, style: const TextStyle(color: Colors.grey)),
+          const Divider(height: 24),
+          DropdownButton<String>(
+            value: type,
+            isExpanded: true,
+            items: types
+                .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                .toList(),
+            onChanged: (v) => setState(() => type = v!),
+          ),
+          TextField(
+            controller: textCtrl,
+            maxLength: 140,
+            decoration: const InputDecoration(labelText: 'Short message'),
+          ),
+          SwitchListTile(
+            title: const Text('Share my location (optional)'),
+            subtitle: const Text(
+                'Sends GPS coordinates to nearby phones only if ON.'),
+            value: shareLocation,
+            onChanged: (v) => setState(() => shareLocation = v),
+          ),
+          Center(
+            child: SizedBox(
+              width: 160,
+              height: 160,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                  shape: const CircleBorder(),
+                ),
+                onPressed: _sos,
+                child: const Text('SOS',
+                    style:
+                        TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ),
+          const Divider(height: 24),
+          const Text('Inbox',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          if (mesh.inbox.isEmpty) const Text('No messages yet.'),
+          ...mesh.inbox.map((m) => Card(
+                child: ListTile(
+                  leading: Icon(
+                    m.status == 'sent' ? Icons.send : Icons.warning,
+                    color: Colors.red,
+                  ),
+                  title: Text('${m.type.toUpperCase()}: ${m.text}'),
+                  subtitle: Text(
+                    '${m.status} | hops ${m.hops} | from ${m.sender}'
+                    '${m.lat != null ? '\n📍 ${m.lat!.toStringAsFixed(5)}, ${m.lng!.toStringAsFixed(5)}' : ''}',
+                  ),
+                ),
+              )),
+        ],
+      ),
+    );
+  }
+}
