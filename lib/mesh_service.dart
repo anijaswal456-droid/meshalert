@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -68,6 +69,13 @@ class MeshService extends ChangeNotifier {
       return;
     }
     try {
+      // Clear any old session first (fixes STATUS_ALREADY_ADVERTISING)
+      try {
+        await Nearby().stopAdvertising();
+        await Nearby().stopDiscovery();
+        await Nearby().stopAllEndpoints();
+      } catch (_) {}
+
       await Nearby().startAdvertising(
         myName,
         strategy,
