@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -10,8 +9,10 @@ import 'sos_message.dart';
 
 class MeshService extends ChangeNotifier {
   static const serviceId = 'com.example.meshalert';
-  static const maxHops = 15;
-static const keepHours = 72;
+  static const maxHops = 8;
+  static const keepHours = 48;
+  // Messages stamped more than this far in the future are rejected
+  static const maxFutureMinutes = 5;
   final Strategy strategy = Strategy.P2P_CLUSTER;
 
   final String myName = 'anon-${Random().nextInt(900000) + 100000}';
@@ -36,10 +37,14 @@ static const keepHours = 72;
         .subtract(const Duration(hours: keepHours))
         .millisecondsSinceEpoch;
     for (final s in raw) {
-      final m = SosMessage.fromJson(jsonDecode(s));
-      if (m.time >= cutoff) {
-        inbox.add(m);
-        seen.add(m.id);
+      try {
+        final m = SosMessage.fromJson(jsonDecode(s));
+        if (m.time >= cutoff) {
+          inbox.add(m);
+          seen.add(m.id);
+        }
+      } catch (_) {
+        // skip any saved message that cannot be read
       }
     }
     _save();
@@ -159,17 +164,37 @@ static const keepHours = 72;
     }
   }
 
+  // Returns true if the message time is acceptable
+  bool _timeOk(SosMessage m) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final age = now - m.time;
+    final tooOld = age > keepHours * 3600 * 1000;
+    final tooNew = age < -maxFutureMinutes * 60 * 1000;
+    return !tooOld && !tooNew;
+  }
+
   void _handle(SosMessage m, String fromId) {
-    if (seen.contains(m.id)) return;
+    if (seen.contains(m.id)) {
+      return;
+    }
+    // Anti-replay: reject messages that are too old or from the future
+    if (!_timeOk(m)) {
+      _log('Rejected message with bad time (old or future)');
+      return;
+    }
     seen.add(m.id);
     m.status = 'received';
     inbox.insert(0, m);
     if (m.hops < maxHops) {
       final fwd = m.withHops(m.hops + 1);
       for (final id in connected.keys) {
-        if (id != fromId) _sendTo(id, fwd);
+        if (id != fromId) {
+          _sendTo(id, fwd);
+        }
       }
-      if (connected.length > 1) m.status = 'relayed';
+      if (connected.length > 1) {
+        m.status = 'relayed';
+      }
     }
     _save();
     _log('SOS received from ${m.sender} (hops ${m.hops})');
