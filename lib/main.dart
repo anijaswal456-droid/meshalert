@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'mesh_service.dart';
 import 'crypto_service.dart';
+import 'map_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -77,9 +78,16 @@ class _HomePageState extends State<HomePage> {
     }
     Position? pos;
     if (shareLocation) pos = await _pos();
+    final n = mesh.connected.length;
     mesh.sendSos(type, textCtrl.text.trim(),
         lat: pos?.latitude, lng: pos?.longitude);
     textCtrl.clear();
+    if (!mounted) return;
+    Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) =>
+                AlertDetailPage(msg: mesh.inbox.first, sentTo: n)));
   }
 
   Future<void> _call() async {
@@ -89,7 +97,17 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('MeshAlert')),
+      appBar: AppBar(
+        title: const Text('MeshAlert'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.map),
+            tooltip: 'Alert map',
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => MapPage(mesh: mesh))),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -217,6 +235,10 @@ class _HomePageState extends State<HomePage> {
           if (mesh.inbox.isEmpty) const Text('No messages yet.'),
           ...mesh.inbox.map((m) => Card(
                 child: ListTile(
+                  onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => AlertDetailPage(msg: m))),
                   leading: Icon(
                     m.status == 'sent' ? Icons.send : Icons.warning,
                     color: Colors.red,
@@ -224,7 +246,7 @@ class _HomePageState extends State<HomePage> {
                   title: Text('${m.type.toUpperCase()}: ${m.text}'),
                   subtitle: Text(
                     '${m.status} | hops ${m.hops} | from ${m.sender}'
-                    '${m.lat != null ? '\n📍 ${m.lat!.toStringAsFixed(5)}, ${m.lat != null ? m.lng!.toStringAsFixed(5) : ''}' : ''}',
+                    '${m.lat != null && m.lng != null ? '\n📍 ${m.lat!.toStringAsFixed(5)}, ${m.lng!.toStringAsFixed(5)}' : ''}',
                   ),
                 ),
               )),

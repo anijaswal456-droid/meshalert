@@ -45,6 +45,8 @@ dependencies:
   crypto: ^3.0.8
   flutter_blue_plus: ^2.3.16
   audioplayers: ^6.8.1
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
