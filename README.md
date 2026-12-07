@@ -52,3 +52,10 @@ The emulator does not support Nearby Connections.
 - Android only.
 - Both phones must have the app open with the mesh started.
 - Range depends on the phone hardware and walls between phones.
+
+## Limits (honest list)
+- Alarm plays only while the app is open (no background service yet)
+- Anyone with the team key can send messages
+- Range is about 30-100 m (Bluetooth/Wi-Fi) until long-range radio is added
+- 3-phone relay not yet tested on real phones
+- Saved inbox is not yet encrypted
