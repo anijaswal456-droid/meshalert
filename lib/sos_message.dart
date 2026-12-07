@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'crypto_service.dart';
+
 class SosMessage {
   final String id, type, text, sender;
   final int time, hops;
@@ -48,8 +50,12 @@ class SosMessage {
         time: time, hops: h, lat: lat, lng: lng, status: status,
       );
 
-  Uint8List toBytes() => Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
+  Uint8List toBytes() => CryptoService.encrypt(
+      Uint8List.fromList(utf8.encode(jsonEncode(toJson()))));
 
-  static SosMessage fromBytes(Uint8List b) =>
-      SosMessage.fromJson(jsonDecode(utf8.decode(b)));
+  static SosMessage fromBytes(Uint8List b) {
+    final plain = CryptoService.decrypt(b);
+    if (plain == null) throw Exception('wrong key or tampered');
+    return SosMessage.fromJson(jsonDecode(utf8.decode(plain)));
+  }
 }

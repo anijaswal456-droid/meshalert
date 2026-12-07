@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'mesh_service.dart';
+import 'crypto_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final mesh = MeshService();
   final textCtrl = TextEditingController();
+  final keyCtrl = TextEditingController();
   String type = 'medical';
   bool shareLocation = false;
   static const types = [
@@ -46,6 +48,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     mesh.stop();
     textCtrl.dispose();
+    keyCtrl.dispose();
     super.dispose();
   }
 
@@ -65,6 +68,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _sos() async {
+    if (!mesh.running) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Start the mesh first')));
+      return;
+    }
     Position? pos;
     if (shareLocation) pos = await _pos();
     mesh.sendSos(type, textCtrl.text.trim(),
@@ -98,11 +106,31 @@ class _HomePageState extends State<HomePage> {
             label: const Text('Call emergency services (112)'),
           ),
           const SizedBox(height: 12),
+          TextField(
+            controller: keyCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(
+                labelText: 'Team key (same on all phones, min 8 characters)'),
+          ),
+          const SizedBox(height: 8),
           FilledButton(
-            onPressed: mesh.running ? mesh.stop : mesh.start,
+            onPressed: () {
+              if (mesh.running) {
+                mesh.stop();
+                return;
+              }
+              if (keyCtrl.text.trim().length < 8) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content:
+                        Text('Enter a team key of at least 8 characters')));
+                return;
+              }
+              CryptoService.setPassphrase(keyCtrl.text.trim());
+              mesh.start();
+            },
             child: Text(mesh.running ? 'Stop Mesh' : 'Start Mesh'),
           ),
-          Text('ID: ${mesh.myName}  |  Nearby: ${mesh.connected.length}'),
+          Text('ID: ${mesh.myName} | Nearby: ${mesh.connected.length}'),
           Text(mesh.logText, style: const TextStyle(color: Colors.grey)),
           const Divider(height: 24),
           DropdownButton<String>(

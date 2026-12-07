@@ -10,8 +10,8 @@ import 'sos_message.dart';
 
 class MeshService extends ChangeNotifier {
   static const serviceId = 'com.example.meshalert';
-  static const maxHops = 8;
-  static const keepHours = 48;
+  static const maxHops = 15;
+static const keepHours = 72;
   final Strategy strategy = Strategy.P2P_CLUSTER;
 
   final String myName = 'anon-${Random().nextInt(900000) + 100000}';
