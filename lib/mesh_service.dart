@@ -1,26 +1,39 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart' as ap;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
+import 'package:geolocator/geolocator.dart' as geo;
 import 'package:nearby_connections/nearby_connections.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'sos_message.dart';
 
+class PendingConn {
+  final String name, token;
+  PendingConn(this.name, this.token);
+}
+
 class MeshService extends ChangeNotifier {
   static const serviceId = 'com.example.meshalert';
   static const maxHops = 8;
   static const keepHours = 48;
-  // Messages stamped more than this far in the future are rejected
   static const maxFutureMinutes = 5;
+  // Only beep for messages newer than this
+  static const alarmWindowMinutes = 10;
   final Strategy strategy = Strategy.P2P_CLUSTER;
 
   final String myName = 'anon-${Random().nextInt(900000) + 100000}';
 
   final Map<String, String> connected = {};
   final Map<String, String> _pendingNames = {};
+  final Map<String, PendingConn> pending = {};
   final List<SosMessage> inbox = [];
   final Set<String> seen = {};
+  final ap.AudioPlayer _player = ap.AudioPlayer();
   bool running = false;
   String logText = 'Not started';
   SharedPreferences? _prefs;
@@ -43,9 +56,7 @@ class MeshService extends ChangeNotifier {
           inbox.add(m);
           seen.add(m.id);
         }
-      } catch (_) {
-        // skip any saved message that cannot be read
-      }
+      } catch (_) {}
     }
     _save();
     notifyListeners();
@@ -67,14 +78,39 @@ class MeshService extends ChangeNotifier {
     return r[Permission.location]?.isGranted ?? false;
   }
 
+  // Asks the user to turn on Location and Bluetooth
+  Future<void> _ensureRadios() async {
+    try {
+      if (!await geo.Geolocator.isLocationServiceEnabled()) {
+        await geo.Geolocator.openLocationSettings();
+      }
+    } catch (_) {}
+    try {
+      if (await fbp.FlutterBluePlus.isSupported) {
+        if (fbp.FlutterBluePlus.adapterStateNow !=
+            fbp.BluetoothAdapterState.on) {
+          await fbp.FlutterBluePlus.turnOn();
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Called once when the app opens
+  Future<void> prepare() async {
+    _log('Checking permissions...');
+    await _permissions();
+    await _ensureRadios();
+    _log('Ready. Enter the team key and press Start Mesh.');
+  }
+
   Future<void> start() async {
     if (running) return;
     if (!await _permissions()) {
       _log('Permission denied. Allow location/nearby permissions.');
       return;
     }
+    await _ensureRadios();
     try {
-      // Clear any old session first (fixes STATUS_ALREADY_ADVERTISING)
       try {
         await Nearby().stopAdvertising();
         await Nearby().stopDiscovery();
@@ -124,20 +160,38 @@ class MeshService extends ChangeNotifier {
       await Nearby().stopAllEndpoints();
     } catch (_) {}
     connected.clear();
+    pending.clear();
     running = false;
     _log('Mesh OFF');
   }
 
+  // A phone wants to connect: wait for the user to approve the code
   void _onInit(String id, ConnectionInfo info) {
     _pendingNames[id] = info.endpointName;
+    pending[id] = PendingConn(info.endpointName, info.authenticationToken);
+    _log('Approve ${info.endpointName}: code ${info.authenticationToken}');
+  }
+
+  void approvePending(String id) {
+    pending.remove(id);
     Nearby().acceptConnection(
       id,
       onPayLoadRecieved: _onPayload,
       onPayloadTransferUpdate: (id, u) {},
     );
+    notifyListeners();
+  }
+
+  Future<void> rejectPending(String id) async {
+    pending.remove(id);
+    try {
+      await Nearby().rejectConnection(id);
+    } catch (_) {}
+    notifyListeners();
   }
 
   void _onResult(String id, Status s) {
+    pending.remove(id);
     if (s == Status.CONNECTED) {
       connected[id] = _pendingNames[id] ?? id;
       _log('Connected to ${connected[id]}');
@@ -151,6 +205,7 @@ class MeshService extends ChangeNotifier {
 
   void _onDisc(String id) {
     connected.remove(id);
+    pending.remove(id);
     _log('Disconnected');
   }
 
@@ -164,7 +219,6 @@ class MeshService extends ChangeNotifier {
     }
   }
 
-  // Returns true if the message time is acceptable
   bool _timeOk(SosMessage m) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final age = now - m.time;
@@ -177,7 +231,6 @@ class MeshService extends ChangeNotifier {
     if (seen.contains(m.id)) {
       return;
     }
-    // Anti-replay: reject messages that are too old or from the future
     if (!_timeOk(m)) {
       _log('Rejected message with bad time (old or future)');
       return;
@@ -198,7 +251,61 @@ class MeshService extends ChangeNotifier {
     }
     _save();
     _log('SOS received from ${m.sender} (hops ${m.hops})');
+    final age = DateTime.now().millisecondsSinceEpoch - m.time;
+    if (age < alarmWindowMinutes * 60 * 1000) {
+      _alert();
+    }
   }
+
+  // Beep + vibrate for about 6 seconds
+  Future<void> _alert() async {
+    try {
+      HapticFeedback.heavyImpact();
+      await _player.stop();
+      await _player.play(
+        ap.BytesSource(_beepWav(), mimeType: 'audio/wav'),
+        volume: 1.0,
+      );
+    } catch (e) {
+      _log('Alarm error: $e');
+    }
+  }
+
+  // Makes a 6-second "beep-beep" sound in code (no sound file needed)
+  Uint8List _beepWav() {
+    const rate = 22050;
+    const seconds = 6;
+    const samples = rate * seconds;
+    final data = ByteData(44 + samples * 2);
+    void str(int off, String s) {
+      for (var i = 0; i < s.length; i++) {
+        data.setUint8(off + i, s.codeUnitAt(i));
+      }
+    }
+
+    str(0, 'RIFF');
+    data.setUint32(4, 36 + samples * 2, Endian.little);
+    str(8, 'WAVE');
+    str(12, 'fmt ');
+    data.setUint32(16, 16, Endian.little);
+    data.setUint16(20, 1, Endian.little);
+    data.setUint16(22, 1, Endian.little);
+    data.setUint32(24, rate, Endian.little);
+    data.setUint32(28, rate * 2, Endian.little);
+    data.setUint16(32, 2, Endian.little);
+    data.setUint16(34, 16, Endian.little);
+    str(36, 'data');
+    data.setUint32(40, samples * 2, Endian.little);
+    for (var i = 0; i < samples; i++) {
+      final t = i / rate;
+      final on = ((t * 4).floor() % 2) == 0;
+      final v = on ? (sin(2 * pi * 880 * t) * 0.9 * 32767).round() : 0;
+      data.setInt16(44 + i * 2, v, Endian.little);
+    }
+    return data.buffer.asUint8List();
+  }
+
+  Future<void> testAlarm() => _alert();
 
   void _sendTo(String id, SosMessage m) {
     try {

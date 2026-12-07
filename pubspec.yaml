@@ -43,7 +43,8 @@ dependencies:
   uuid: ^4.6.0
   encrypt: ^5.0.3
   crypto: ^3.0.8
-
+  flutter_blue_plus: ^2.3.16
+  audioplayers: ^6.8.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

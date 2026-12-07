@@ -41,7 +41,7 @@ class _HomePageState extends State<HomePage> {
     mesh.addListener(() {
       if (mounted) setState(() {});
     });
-    mesh.init();
+    mesh.init().then((_) => mesh.prepare());
   }
 
   @override
@@ -58,7 +58,9 @@ class _HomePageState extends State<HomePage> {
       p = await Geolocator.requestPermission();
     }
     if (p == LocationPermission.denied ||
-        p == LocationPermission.deniedForever) return null;
+        p == LocationPermission.deniedForever) {
+      return null;
+    }
     try {
       return await Geolocator.getCurrentPosition(
           timeLimit: const Duration(seconds: 8));
@@ -132,6 +134,45 @@ class _HomePageState extends State<HomePage> {
           ),
           Text('ID: ${mesh.myName} | Nearby: ${mesh.connected.length}'),
           Text(mesh.logText, style: const TextStyle(color: Colors.grey)),
+          TextButton.icon(
+            onPressed: mesh.testAlarm,
+            icon: const Icon(Icons.volume_up),
+            label: const Text('Test alarm sound'),
+          ),
+          ...mesh.pending.entries.map((e) => Card(
+                color: Colors.amber.shade50,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${e.value.name} wants to join',
+                          style:
+                              const TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text('Code: ${e.value.token}',
+                          style: const TextStyle(
+                              fontSize: 28, fontWeight: FontWeight.bold)),
+                      const Text(
+                          'Tap Match only if the SAME code shows on the other phone.'),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => mesh.rejectPending(e.key),
+                            child: const Text('Reject'),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () => mesh.approvePending(e.key),
+                            child: const Text('Match'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )),
           const Divider(height: 24),
           DropdownButton<String>(
             value: type,
@@ -183,7 +224,7 @@ class _HomePageState extends State<HomePage> {
                   title: Text('${m.type.toUpperCase()}: ${m.text}'),
                   subtitle: Text(
                     '${m.status} | hops ${m.hops} | from ${m.sender}'
-                    '${m.lat != null ? '\n📍 ${m.lat!.toStringAsFixed(5)}, ${m.lng!.toStringAsFixed(5)}' : ''}',
+                    '${m.lat != null ? '\n📍 ${m.lat!.toStringAsFixed(5)}, ${m.lat != null ? m.lng!.toStringAsFixed(5) : ''}' : ''}',
                   ),
                 ),
               )),
